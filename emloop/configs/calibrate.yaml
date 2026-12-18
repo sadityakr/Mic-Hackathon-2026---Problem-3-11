@@ -1,0 +1,95 @@
+# Settings of the calibration tool (python -m emloop.calibrate; emloop/calibrate/). Every procedure measures one
+# instrument response through the instrument adapter (camera guard included) and writes value, uncertainty, n and
+# settings to <out>/calibration.json and calibration.md. Nothing here is specimen- or twin-specific: the numbers are
+# measurement settings (status: own = our choice of step sizes and ranges, chosen to stay inside the fields of view).
+# The measured values go into the instrument file by hand, with status `calibrated` and the run named as provenance.
+schema: emloop_calibrate/v0
+status: "own; first used on the tuning seeds 201-203 (reports/calibration_own_3_11.md)"
+
+# Stages of the pipeline run first, so that an object is centred at the eucentric height (the drift measurement
+# follows a scene after a stage tilt; the probe measurements need the wide illumination to restore). Names of
+# pipeline.yaml; an empty list starts from the state as found.
+prelude:
+  stages: [S0_reset, S0b_diff_origin, S1_height, S1b_height_pairs, S2_survey, S3_centre]   # those the loaded pipeline has
+  max_wall_s: 600                    # s for the prelude
+
+order: [drift, radius_law, image_shift_beam, diffraction_scale, diffraction_shift, image_shift_beam_diffraction]
+
+# 5. Specimen drift after a stage tilt: scene registration (logged camera, wide illumination) against the first
+#    frame after the step.
+drift:
+  mag: 59000.0                       # x; ~2 nm/px at 512 px
+  size_px: 512
+  defocus_offset_nm: -20000.0        # nm contrast offset during the series (restored afterwards)
+  step_deg: 9.4                      # deg alpha; the survey circle radius of the tilt_index route (0.1643 rad)
+  duration_s: 110.0                  # s of tracking after each step
+  baseline_s: 40.0                   # s of tracking BEFORE the first step (drift that is already there); 0 = none
+  interval_s: 3.0                    # s between frame starts (longer when a frame takes longer)
+  steps: 2                           # the step, then the step back
+  field_radius_frac: 0.47            # of the frame: registered disc
+  max_shift_frac: 0.34               # of the field: search range
+  eye: {up: 20, psr_min: 7.0, ratio_min: 1.25}
+
+# 4. Condensed-probe radius against the condenser setting (imaging, screen camera).
+radius_law:
+  spot: 5                            # index; the illumination the route uses
+  c2_aperture_um: 50                 # um
+  coarse_mags: [9500.0, 4000.0]      # x; wide fields for the first search, tried in this order
+  coarse_intensities: [0.40, 0.56, 0.01]     # first, last, step: where the crossover is looked for
+  centre_mag: 9500.0                 # x; the disc is brought to the frame centre here
+  centre_offset: 0.03                # intensity units above the coarse crossover for centring and stigmation
+  stigmate: true
+  fine_mag: 59000.0                  # x; the scan that is fitted
+  fine_offsets: [-0.025, -0.020, -0.016, -0.012, -0.008, -0.005, -0.003, 0.003, 0.005, 0.008, 0.012, 0.016, 0.020, 0.025]
+  far_mag: 21500.0                   # x; check of the law at larger discs (not in the fit)
+  far_offsets: [-0.05, -0.03, 0.03, 0.04, 0.05]
+  refit_if_off_by: 0.004             # intensity units; the fine scan is repeated around the fitted crossover beyond this
+
+# 3. Image-shift deflector -> illuminated point at the specimen (imaging). Disc position on the screen camera
+#    against beam shift (J) and image shift (B); scene displacement against image shift on the logged camera with
+#    the wide illumination (C). Compensation K = -J^-1 (B - C).
+image_shift_beam:
+  mag: 21500.0                       # x; field ~2.7 um
+  disc_radius_nm: 80.0               # nm disc used for the position measurement
+  beam_shift_steps_nm: [150.0, 300.0]        # each as +-x and +-y
+  image_shift_steps_nm: [200.0, 400.0]       # each as +-x and +-y
+  repeats: 2                         # whole step sets
+  # scene displacement on each of these detectors with the wide illumination; the compensation uses the first that
+  # gives a fit (the screen camera: the detector of the disc measurement), the others are reported for comparison
+  scene_detectors: [flucam, ceta]
+  scene_exposure_s: {flucam: 1.0, ceta: null}   # s; null = the instrument file's imaging exposure
+  scene_size_px: 512
+  scene_defocus_offset_nm: -20000.0
+  scene_field_radius_frac: 0.47
+  scene_max_shift_frac: 0.34
+  scene_eye: {up: 20, psr_min: 7.0, ratio_min: 1.25}
+  closure_steps_nm: [[300.0, 200.0], [-250.0, 350.0]]   # image-shift steps applied WITH the compensation (check)
+
+# 1. Screen-camera angular scale in diffraction: transmitted-beam position against beam tilt.
+diffraction_scale:
+  camera_lengths_m: [0.235, 0.295, 0.38, 0.59, 0.73]    # m; the lengths the origin stage and the route use
+  beam_tilt_steps_mrad: [1.5, 3.0]                      # each as +-x and +-y
+  convergence_disc_nm: 65.0          # nm disc radius of the measuring illumination (a disc several px wide)
+
+# 2. Diffraction shift (image-shift deflector in diffraction mode) -> transmitted beam on the detector plane.
+diffraction_shift:
+  camera_lengths_m: [0.235, 0.295, 0.59]
+  shift_steps_nm: [400.0, 800.0]     # each as +-x and +-y
+  convergence_disc_nm: 65.0
+
+# 3b. The same response where the route uses it: in diffraction. Probe on the centred object, then the beam shift of
+#     the diffraction-signal maximum for a series of diffraction shifts (out and back along both axes, so that a
+#     constant drift of the object separates from the response).
+image_shift_beam_diffraction:
+  probe_radius_nm: 17.0              # nm; the route's small probe (narrow signal profile)
+  orientations: 3                    # stage tilts tried for a pattern with reflections: as found, alpha step, beta step
+  tilt_step_deg: 9.4                 # deg; the route's survey radius
+  min_spots: 3                       # reflections needed in the pattern
+  shifts_nm: [150.0, 400.0, 800.0]   # nm of diffraction shift along an axis, then back to 0 ...
+  signs: [1.0, -1.0]                 # ... for each sign, x first, then y
+  search_nm: 60.0                    # nm; coarse grid (pitch 2 x scan_step_nm) when a cross shows no signal; 0 = off
+  scan_step_nm: 15.0                 # nm of beam shift between the points of a cross scan (5 per axis)
+  scan_tol_nm: 4.0                   # nm; a cross scan is repeated until the centre moves less than this
+  scan_iters: 3
+  peak_ratio_max: 5.0                # a peak with more than this times the median signal at zero shift is not the
+                                     # object's reflections (transmitted beam taken as a spot): not used

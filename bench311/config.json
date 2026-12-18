@@ -1,0 +1,16 @@
+{
+ "_doc": "bench311 seed and specimen sets. TUNING seeds are for workstreams; HELD-OUT seeds are run only by the orchestrator. Seeds 100-199 were used by earlier work and 865-876 are reserved: never use them. The harness passes the seed to the official prepare(m, sample, seed) for every (sample, seed) pair; the official CLI instead uses seed + index for the i-th specimen of its list.",
+ "specimens": ["Au_on_holey_carbon", "MgO_cubes_on_lacey", "MgO_small_cubes", "FeOx_core_shell",
+               "nanotubes_on_lacey", "needles_on_holey", "Ag_nanoprisms", "MgO_Au_ZnO_powder"],
+ "seeds": {"tuning": [201, 202, 203], "heldout": [9001, 9002, 9003]},
+ "sets": {
+   "smoke":    {"specimens": ["MgO_small_cubes"], "seeds": "tuning"},
+   "pass201":  {"specimens": "all", "seeds": [201]},
+   "tuning":   {"specimens": "all", "seeds": "tuning"},
+   "heldout":  {"specimens": "all", "seeds": "heldout"}
+ },
+ "forbidden_seeds": [[100, 199], [865, 876]],
+ "timeout_s": 1200,
+ "min_mem_available_gib": 10,
+ "min_disk_free_gb": 15
+}

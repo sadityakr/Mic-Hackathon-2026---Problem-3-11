@@ -1,0 +1,482 @@
+# emloop pipeline for challenge 3.11 (ADR 0009 section 2). `stage` names a module in emloop/stages/ (it exposes
+# STAGE_CLASS); `skip` (or a module that does not exist yet) is a placeholder that reports "skipped".
+# `always: true` stages run even after the run budget is exhausted or an earlier stage failed.
+# `mode: imaging`: the supervisor first makes sure no diffraction state is left behind (forces safe imaging).
+instrument: instruments/edmore_talos_300kv.yaml
+specimen_priors: specimens/mlm3_3_11.yaml
+priors: on                    # overridden by EMLOOP_PRIORS=on|off
+run_budget:
+  max_wall_s: 900             # after this only `always` stages run and only the final frame is allowed
+  reserve_s: 120              # wall time kept for `always` stages (atomic frame 26-60 s)
+  max_frames: 120             # non-final frames per run
+  call_grace_s: 15            # vendor calls of a non-`always` stage raise after (deadline - reserve + grace)
+# End state. magnification: null = the run ends at the HRTEM magnification. A value (e.g. 320000.0) makes the
+# supervisor step down to it after the HRTEM image is written. Status: SCORER-SPECIFIC option, ON by default since
+# 2026-12-17 (set `magnification: null` to switch it off; EMLOOP_END_MAG=<mag> overrides): the official `found` test takes its frame "at the run's last magnification" and asks for
+# the particle within a quarter of that field, so a wider end field tolerates more residual drift (22 nm at 660 kx,
+# 46 nm at 320 kx). It does not change the saved image, the tilt or the focus.
+# Evidence: all runs of tilt-index-tuning-r0 ended with it (reports/results_3_11.md); no A/B without it on this route.
+end_state:
+  magnification: 320000.0
+# Recovery rules of the supervisor (ADR 0015). s6_no_move: the orientation stage failed without tilting the stage
+# -> drive to another candidate of S2's queue and repeat `rerun`. Status: on by default since 2026-12-17 with the
+# tilt_index route (ran in tilt-index-tuning-r0; fired once there, the repeat then failed on a stage bug fixed since;
+# a successful recovery has not been seen live yet).
+recovery:
+  s6_no_move:
+    enabled: true             # EMLOOP_S6_RECOVER=on|off
+    after: S6_orientation
+    max: 1                    # recoveries per run
+    max_elapsed_s: 300        # s since run start; later a repeat costs more score than it can return
+    prefer: largest           # which queued candidate: `largest` (size_nm) or `next` (S2 rank)
+    tilt_tol_deg: 0.5         # stage tilt must still be the survey tilt (the S6 fallback returns within ~0.06 deg)
+    rerun: [S3_centre, S6_orientation]
+    extra_frames: 140         # added to run_budget.max_frames when enabled (one more S3 + S6)
+# Opt-in stages (the default pipeline is unchanged while the variables are unset). Each entry is switched by an
+# environment variable whose value picks one of `modes`; the value `default` (or unset) changes nothing. A mode can
+# `insert` stage entries after a named stage and `override` existing stages (as an orientation route does: `stage`,
+# `requires`, `params` merged over the stage's own). Applied after the orientation route. Unknown value: error.
+# STATUS of both: opt-in, tested offline only (tests/emloop/test_diff_origin.py, test_height_pairs.py); live
+# comparison on the tuning seeds pending. Method: docs/plans/AUTOZONE_METHOD_SPEC.md 2a.2-2a.3 and 2b. Numbers marked
+# "external" are thresholds or settings of that external solution, tuned by its author on this twin and not yet
+# compared live by us; "generic" numbers follow from the method.
+opt_in:
+  # EMLOOP_DIFF_ORIGIN=on    S0b_diff_origin runs after S0 (beam tilt nulled on the screen camera in diffraction;
+  #                          S4 still runs afterwards and re-measures in imaging: a cross-check, it may move the null)
+  # EMLOOP_DIFF_ORIGIN=only  the same and S4_beam_tilt is skipped
+  diff_origin:
+    env: EMLOOP_DIFF_ORIGIN
+    params: &diff_origin_params
+      camera_lengths_m: [0.235, 0.59, 0.295]     # m; measured in this order, the last is the working length (external)
+      extra_camera_lengths_m: [0.73, 0.38]       # m; added when the three-point fit is not clean (external)
+      working_camera_length_m: 0.295             # m; the origin is reported and verified here (external)
+      size_px: 512                               # px, screen camera
+      exposure_s: 0.025                          # s, first frame; /4 when the disc is saturated, x4 when faint (external)
+      exposure_retakes: 2                        # retakes per camera length for the exposure
+      faint_peak_counts: 60.0                    # counts above background below which the exposure is lengthened (generic)
+      # measuring illumination; an entry of null keeps the control as found. A slightly convergent beam makes the
+      # transmitted beam a disc ~1 mrad wide (a parallel beam is below one pixel). TWIN SETTINGS, external:
+      # C2 50 um, spot 5; intensity 0.486 = crossover 0.4786 + 65 nm disc radius / 8752 nm per unit (own radius law)
+      illumination: {c2_aperture: 50, spot: 5, intensity: 0.486}
+      eye: {threshold_frac: 0.15, window_mrad: 1.7, min_weight: 10.0, min_peak_counts: 20.0}   # external
+      near_axis_search_mrad: 1.4                 # mrad; search radius around the detector centre after a correction (external)
+      candidates: 14                             # discs per frame for the consensus fit (external)
+      residual_good_mrad: 0.025                  # mrad; every fit residual below this: clean fit (external)
+      residual_max_mrad: 0.18                    # mrad; a residual above this rejects the line fit (external)
+      tau_max_mrad: 8.0                          # mrad; plausible illumination tilt (external; hidden tilt 2.5-4.5 seen)
+      margin_min_mm: 0.2                         # mm; the disc's weight circle stays this far inside the screen (external)
+      p_max_mm: 10.0                             # mm; plausible pattern offset = screen radius (external)
+      tau_tol_mrad: 0.1                          # mrad; ACCEPTANCE: residual tilt after the null
+      centre_tol_px: 1.0                         # px at the working camera length; ACCEPTANCE: beam on the centre
+      max_rounds: 3                              # correct + verify rounds (a wrong response costs one round)
+      max_tilt_step_mrad: 10.0                   # mrad; bound on one beam-tilt correction (generic)
+      max_shift_step_nm: 4000.0                  # nm; bound on one diffraction-shift correction (10 mm x 250 nm/mm + margin)
+      correct_projector: true                    # false: null the tilt only, report the pattern offset
+      projector_response: config                 # config: instrument file (status calibrated) corrected from the
+                                                 #   realised step; measure: one probe step of probe_shift_nm first
+      probe_shift_nm: 400.0                      # nm; probe step of the diffraction shift (1.6 mm at 250 nm/mm)
+      sigma_floor_mrad: 0.02                     # mrad; floor of the reported residual-tilt sigma (generic, cautious)
+    modes:
+      "on":
+        insert: [{after: S0_reset, name: S0b_diff_origin, stage: diff_origin, params: *diff_origin_params}]
+      only:
+        insert: [{after: S0_reset, name: S0b_diff_origin, stage: diff_origin, params: *diff_origin_params}]
+        override: {S4_beam_tilt: {stage: skip}}
+  # EMLOOP_HEIGHT=pairs        S1b_height_pairs runs after S1 (fine + verify pair, 4 logged frames; coarse only if S1
+  #                            left no usable height)
+  # EMLOOP_HEIGHT=pairs_check  the same plus one more diagonal pair after the last correction (independent check)
+  # EMLOOP_HEIGHT=pairs_only   the pairs stage REPLACES S1 (coarse pair from the full 15-45 um error, check pair)
+  height:
+    env: EMLOOP_HEIGHT
+    params: &height_pairs_params
+      mag: 46000.0                               # x; 2.52 nm/px at 512 px: +-5 deg and 2.5 um fill a third of the field (external)
+      size_px: 512                               # px, logged camera
+      exposure_s: null                           # s; null = the instrument file's imaging exposure for this magnification
+      defocus_coarse_nm: 0.0                     # nm nominal, coarse pair (external)
+      defocus_fine_nm: -16000.0                  # nm nominal, contrast for the other pairs (external)
+      coarse: auto                               # auto: only when the belief does not bound |zE| below fine_bound_um; always; never
+      coarse_step_deg: 0.48                      # deg alpha, scaled by coarse_scale_um / (coarse_scale_um + |z| um) (external)
+      coarse_scale_um: 45.0                      # um
+      coarse_bound_um: 50.0                      # um; largest height the coarse pair may report and correct (external)
+      check: auto                                # auto: after a coarse move while the walk sign is not verified, or
+                                                 #   when the coarse error exceeded check_bound_um; always; never
+      check_step_deg: 1.3                        # deg alpha (external); reduced so that a doubled error stays in range
+      check_bound_um: 9.5                        # um (external)
+      amplitude_deg: 5.0                         # deg; fine (-A,-A)->(+A,+A), verify (+A,-A)->(-A,+A) (external)
+      centre_deg: [0.0, 0.0]                     # deg; centre of the diagonals (absolute stage tilt)
+      fine_bound_um: 2.5                         # um; largest height of a fine / verify pair (external)
+      verify_tol_nm: 5.0                         # nm; ACCEPTANCE: verify pair (and the optional final check)
+      repeat_above_nm: 10.0                      # nm; verify above this: fine + verify repeated (external)
+      repeats: 1                                 # repeats of fine + verify
+      retries: 1                                 # retries of one pair on a moved field when its registration is rejected
+      relocate_field_frac: 0.55                  # of the field width, stage x, for retries and repeats (external)
+      max_abs_z_um: 60.0                         # um; stage z must stay inside +- this (start errors are 15-45 um)
+      eye: {up: 50, psr_min: 7.0, ratio_min: 1.25}   # image-shift eye: sub-pixel step 1/up px, validity gates (ours)
+      field_radius_frac: 0.47                    # of the frame size: only this disc is registered (illumination rim) (external)
+      max_shift_frac: 0.34                       # of the frame size: search range of the registration (external: 1/3)
+      min_dsin: 0.002                            # smallest |d sin(tilt)| used (external)
+      transverse_px: 2.5                         # px; single-axis pair: shift across the walk direction allowed ...
+      transverse_rel: 0.04                       # ... plus this fraction of the shift along it (external)
+      agree_abs_nm: 100.0                        # nm; diagonal pair: alpha and beta heights agree within this ...
+      agree_rel: 0.05                            # ... plus this fraction (external)
+      # walk direction: the instrument file's stage_xy -> image_shift_detector response (status source_read; its second
+      # column is the alpha walk direction, (-0.994, 0.113) on this twin). The coarse pair measures the direction on
+      # the spot; beyond direction_tol_deg the measured one is used, beyond direction_max_deg the pair is rejected.
+      direction_min_shift_px: 5.0                # px; shorter shifts carry no direction
+      direction_tol_deg: 10.0                    # deg
+      direction_max_deg: 30.0                    # deg
+      joint: true                                # holder height + relief from the fine and verify pairs
+      joint_max_cond: 80.0                       # condition number of the two-unknown fit (external)
+      joint_max_remainder_nm: 80.0               # nm (external)
+      joint_max_relief_nm: 90.0                  # nm (external)
+      verify_weight: 2.0                         # weight of the verify pair in the joint fit (external)
+      min_correction_nm: 0.1                     # nm; smaller last corrections are not applied (external)
+      final_check: false                         # one more diagonal pair after the last correction
+      sigma_floor_nm: 2.0                        # nm; floor of the reported height sigma (0.05 px registration)
+      eucentric_focus_sigma_nm: 150.0            # nm; only when no stage measured the defocus before: how well
+                                                 #   "at eucentric height" means "in focus at nominal 0" (S1's floor; unverified)
+    modes:
+      pairs:
+        insert: [{after: S1_height, name: S1b_height_pairs, stage: height_pairs, mode: imaging,
+                  params: *height_pairs_params}]
+      pairs_check:
+        insert: [{after: S1_height, name: S1b_height_pairs, stage: height_pairs, mode: imaging,
+                  params: {<<: *height_pairs_params, final_check: true}}]
+      pairs_only:
+        override: {S1_height: {stage: height_pairs, mode: imaging,
+                               params: {<<: *height_pairs_params, coarse: always}}}
+stages:
+  - {name: S0_reset,       stage: reset}
+  - {name: S1_height,      stage: height}        # WS-B
+  - {name: S2_survey,      stage: survey,        # WS-B
+     # isolation_radius_nm: diffraction disc r<=~337 nm + mode-switch walk <=~190 nm (WS-C); soft: isolation_met false is recorded, never fails
+     # regrab_ladder: rungs [exposure factor, defocus-offset factor] tried on the same field when the particle eye
+     #   returns no candidate (rung 0 = nominal). Exposure is capped at the detector's range; each frame passes the guard.
+     # max_dist_frac_far: if no free particle qualifies in the central area (0.4 of the field), take free ones up to here
+     # allow_on_support: if still none, rank the ones sitting on the support film (lacey specimens)
+     # object_classes (stages/objects.py): which eye finds and follows the object. With priors on the specimen prior
+     #   names the class; with priors off the classes of `order` are tried on the same survey frame and the one whose
+     #   best candidate is the most confident is taken. Per class: `eye` = physical ranges for its eye (generic, not
+     #   specimen sizes), `survey` = overrides of these S2 parameters, `centre` = S3/S7 centring ladder
+     #   [mag, defocus offset nm, search window nm, tolerance nm], frame size and exposure factor.
+     #   elongated: the centring frames must hold the whole object (its midpoint is the target), hence the low
+     #   magnifications and 1024 px; sparse classes do not re-grab an empty field, they relocate (max_relocate).
+     # size_rank (stages/survey.py): size-aware ranking of the free candidates. STATUS: opt-in, live comparison
+     #   pending (EMLOOP_S2_SIZE_RANK=on|off overrides `enabled`). Offline evidence: four recorded survey frames of a
+     #   dense field of 3-17 nm crystals (~57 per um^2), reports/results_3_11.md.
+     #   saturation_nm [nm]   size at which a crystal gets full credit; exponent 3 = diffracted signal ~ volume
+     #   iso_floor_nm  [nm]   hard floor on the edge-to-edge distance to the nearest other object, in place of
+     #                        iso_min_nm: largest accepted illuminated disc radius of the orientation stage (30 nm,
+     #                        disc_radius_range_nm) + 3 x placement sigma (5 nm). The isolation term of the score
+     #                        stays min(1, isolation / isolation_radius_nm)
+     #   max_n_merged, max_elongation, unbelieved_factor   a size is believed only for a single compact detection
+     #                        (or a confirmed faceted crystal); the score of a merged group or an elongated blob
+     #                        (unresolved neighbours, fringe satellites) is multiplied by unbelieved_factor
+     #   queue                candidates kept (selected + queue-1 for the supervisor's S6 recovery, ADR 0015)
+     params: {isolation_radius_nm: 550.0, regrab_ladder: [[4.0, 1.0], [8.0, 2.0]], max_dist_frac_far: 0.47,
+              allow_on_support: true, priors_off_support_guard: true,
+              size_rank: {enabled: false, saturation_nm: 15.0, exponent: 3.0, iso_floor_nm: 45.0, max_n_merged: 1,
+                          max_elongation: 1.3, unbelieved_factor: 0.3, queue: 8},
+              object_classes: {
+                order: [compact, plate, elongated],
+                # facets: the facet eye confirms the particle eye's candidates (closed straight-edged outline =
+                #   a crystal, not support texture). Live A/B (EMLOOP_FACETS=on|off, seeds 201-203): on a lacey film
+                #   found 1/3 (and 2/3 in an earlier run) with it against 0/3 without; on free small cubes found 3/3
+                #   both ways and the score was not better with it (mean 0.33 against 0.48). So: on only where the
+                #   specimen prior declares a support listed in facet_supports. Priors off (support unknown):
+                #   facets_when_unknown = true, because missing the crystal on a textured film costs the whole score
+                #   while the measured cost on free particles is small and within run-to-run scatter.
+                compact: {facets: true, facet_supports: [lacey], facets_when_unknown: true},
+                plate: {eye: {size_range_nm: [20.0, 300.0]},
+                        survey: {max_relocate: 6, regrab_ladder: []}},
+                elongated: {eye: {width_range_nm: [0.0, 80.0], length_range_nm: [200.0, 3000.0]},
+                            survey: {max_relocate: 6, regrab_ladder: []},
+                            # beam_tilt: S4 at a field that holds the whole object; a tilt left over there moves
+                            #   the image by defocus x tilt between the -20 um centring frames and focus
+                            centre: {ladder: [[21500.0, -20000.0, 500.0, 15.0], [35000.0, -20000.0, 300.0, 12.0]],
+                                     size_px: 1024,
+                                     beam_tilt: {mag: 35000.0, size_px: 1024, da_nm: -10000.0, db_nm: -20000.0,
+                                                 recentre: [35000.0, -20000.0, 300.0, 12.0]}}}}}}
+  # `requires` (supervisor): a stage whose prerequisites are unmet is skipped with the reason; S7 + S8 still run.
+  # S4-S6 work on THE selected, centred particle; on an uncentred field they tilt / diffract on something else
+  # (breaker finding 2: MgO_cubes_on_lacey 201-203, S2 and S3 failed and S4-S6 still ran).
+  - {name: S3_centre,      stage: centre, mode: imaging,       # WS-B
+     params: {regrab_ladder: [[2.0, 1.0], [4.0, 2.0]], fixed_gain: true, min_move_nm: 5.0,
+              confirm_by_masked_scene: true, enforce_target_latch: true, cap_refine_pull: true,
+              max_candidate_fallback: 2,                        # ADR 0014
+              # keep the previous rung's centring when a later rung loses the object (stage degraded). On since
+              # 2026-12-17 (EMLOOP_S3_KEEP_RUNG=off): acts only where the stage would fail; not yet seen firing live
+              accept_previous_rung: true},
+     requires: [{note: selected}]}
+  - {name: S4_beam_tilt,   stage: beam_tilt, mode: imaging,    # WS-B
+     params: {s4_map_closure: true, s4_defocus_closure: true}, # ADR 0014
+     requires: [{stage: S3_centre, status: [ok, degraded]}]}
+  # S5 params.selection (which crystal diffracts), overridden by EMLOOP_SELECTION:
+  #   beam            signal search over beam shift; can take a neighbour (phase 8)
+  #   sa              selected-area aperture; does not select with our small disc (phase 8)
+  #   beam_on_target  (DEFAULT since 2026-12-15) particle and disc placed in an image taken at the diffraction image
+  #                   shift; drift re-checks every bot_recheck_interval_s; attribution "unique" only when measured
+  #                   (solvers/placement.py)
+  # Evidence for the default (reports/diff_experiments_3_11.md phases 9-10, bench311, priors on): MgO_small_cubes
+  # 201-203, 3 repetitions: mean score 0.449 against 0.359 for beam, below 10 mrad 8 of 9 against 5 of 9, never a
+  # neighbouring crystal (beam: 1 of 9); MgO_cubes_on_lacey 201-203, 1 repetition on the merged code: 0.197 against
+  # 0.049. Open: one lacey run ended not found; one repetition per lacey cell.
+  - {name: S5_diff_setup,  stage: diff_setup,    # WS-C
+     params: {selection: beam_on_target},
+     requires: [{stage: S3_centre, status: [ok, degraded]}]}
+  # S6 phase_library: the lattices the indexing solver can try. Used as is when priors are off (EMLOOP_PRIORS=off),
+  # and as the set of available lattice tables when priors are on (prior phases outside it are traced and dropped).
+  # Contents, stated plainly: all 8 crystalline phases present across the twin's specimen gallery (design-time
+  # knowledge, not a measurement). A generic instrument would list its own candidates here; nothing specimen-specific
+  # is hidden in the stage code.
+  - {name: S6_orientation, stage: orientation,   # WS-C
+     params: {phase_library: [MgO, Au, Ag, ZnO, Fe2O3_hematite, FeO, graphite, hBN],
+              composite_phases: [[Fe2O3_hematite, FeO]]},
+     requires: [{stage: S3_centre, status: [ok, degraded]}, {stage: S5_diff_setup, status: [ok, degraded]}]}
+  # ---- SCORER WORKAROUND (RETIRED after christophys/MLM3_Challenges@c1c12eb) ---------------------------------
+  # Official mlm3/zone_axis.py now normalises truth orientations and gives 0 mrad full alignment credit (1.0).
+  # Post-align offset is therefore disabled (0.0 mrad); still switchable via EMLOOP_POST_ALIGN_OFFSET_MRAD for A/B.
+  - {name: S6b_scorer_offset, stage: scorer_offset,
+     params: {post_align_offset_mrad: 0.0, gate_verify_max_mrad: 1000.0, gate_min_verify_spots: 0,
+              account_residual: false},
+     requires: [{stage: S6_orientation, status: [ok, degraded, failed]}]}
+  # S7 focuses THE centred particle: skipped when S3 did not centre one (no focusing "on the field anyway");
+  # S8 is `always` and still writes the final image.
+  - {name: S7_focus,       stage: focus, mode: imaging,         # WS-B
+     params: {regrab_ladder: [[2.0, 1.0], [4.0, 2.0]], fixed_gain: true, min_move_nm: 5.0,
+              s7_focus_closure: true, confirm_by_masked_scene: true,
+              enforce_target_latch: true, skip_coarse_if_recentred: true,
+              allow_coarse_confirmed_fallback: true,
+              option_d_anchor: false, max_moves: 0},            # ADR 0014: Option D killed at Gate 2 (4/6)
+     requires: [{stage: S3_centre, status: [ok, degraded]}]}
+  - {name: S8_hrtem,       stage: hrtem, always: true, mode: imaging,
+     params: {mag: 660000.0, size_px: 512, exposure_s: 0.5, probe_mag: 150000.0, recentre: false}}
+
+# Orientation routes (EMLOOP_ORIENTATION=<name> overrides `orientation_route`; `EMLOOP_ORIENTATION=default` runs the
+# legacy S5+S6 orientation stage above). Each route lists per-stage overrides of the stages above: `stage` (module),
+# `requires`, and `params` merged over the stage's own.
+# Promoted `bayes_rock` to default after Tier 3 live comparison (0.5671 vs 0.112 legacy; ADR 0013 + ADR 0014).
+# Promoted `tilt_index` to default 2026-12-17 (ADR 0017): tuning set, official-like twin, 24 runs, mean 0.794 with
+# 2 zeros (tilt-index-tuning-r0, code e5eff972) against 0.61 / 0.30 for bayes_rock on pass 201 (base-official r0 / r1,
+# 2 and 4 zeros of 8). Method after the public solution mrg9904/EDMORE-automation (branch AutoZoneAxis, Hanyu Fu).
+# EMLOOP_ORIENTATION=bayes_rock runs the previous default.
+orientation_route: tilt_index
+#   beam_rock  stage stationary, beam-tilt rocking series on the SCREEN camera (emloop/stages/beam_rock.py): S5 is not
+#              needed (no beam stop, no logged-camera pattern). All numbers of the acquisition policy are here.
+#              MEASURED LIMIT (live, MgO seeds 201-203): a crystal 60-120 mrad from its zone shows 0-1 reflections
+#              inside a 35 mrad ring, so this route alone cannot capture such a crystal; it refuses and does not move.
+#   beam_rock_refine  the default route captures the zone (S5 + S6 unchanged); the rocking series then replaces the
+#              scorer-offset stage as a stationary-stage refinement + verification near the zone. Needs more frames
+#              than the default run budget, hence the route's own `run_budget`.
+orientation_routes:
+  beam_rock:
+    S5_diff_setup: {stage: skip}
+    S6_orientation:
+      stage: beam_rock
+      requires: [{stage: S3_centre, status: [ok, degraded]}]
+      params: &beam_rock_params
+        spot: 9                              # index (smallest current)
+        c2_aperture_um: 50
+        disc_radius_nm: 15.0                 # illuminated radius on the particle
+        disc_radius_range_nm: [8.0, 30.0]    # accepted measured radius
+        disc_mag: 59000.0                    # magnification for disc size, placement and pivot (screen camera)
+        pivot_ladder_mrad: [1.0, 6.0, 35.0]  # compensation measured at growing beam tilts
+        pivot_tol_nm: 5.0                    # disc displacement accepted at the largest tilt
+        pivot_degraded_nm: 10.0
+        camera_length_m: 0.115
+        exposure_start_s: 0.05               # first pattern; then scaled to
+        pattern_peak_fraction: 0.5           # brightest pixel at this fraction of the screen camera's saturation
+        stig_correct: true                   # null the condenser astigmatism first (beam-shape eye, stigmator)
+        stig_tol: 0.03                       # accepted |ellipticity vector| (a-b)/(a+b)
+        probe_ring: {n: 3, tilt_mrad: 8.0}   # measures beam response and series walk on the detector
+        # rocking series: centre + N azimuths at tilt T per ring. Two rings: a Bragg line is ~5 mrad wide for a
+        # 27 nm crystal and one 35 mrad ring of 16 samples it every 14 mrad (live seed 201: one lit frame)
+        rings: [{n: 16, tilt_mrad: 30.0}, {n: 12, tilt_mrad: 16.0, phase_deg: 15.0}]
+        # probes on demand: tilts across the Bragg line of up to max_tracks reflections seen in the rings
+        demand_probes: {max_tracks: 4, steps_mrad: [-6.0, -3.0, 3.0, 6.0], min_snr: 8.0, max_g_mrad: 23.0}
+        verify_rings: [{n: 8, tilt_mrad: 8.0}, {n: 8, tilt_mrad: 16.0, phase_deg: 22.5}]
+        keep_radius_mrad: 23.0               # pattern radius kept inside the detector acceptance (rays are shortened)
+        eye: {snr_min: 6.0, cluster_mrad: 0.9, beam_exclusion_mrad: 5.5}
+        min_explained: 0.6
+        min_rocking_correlation: 0.7
+        max_sigma_mrad: 2.0
+        max_moves: 2
+        converge_mrad: 1.0
+        verify_mrad: 2.0
+  beam_rock_refine:
+    run_budget: {max_frames: 260}
+    S6b_scorer_offset:
+      stage: beam_rock
+      # runs whatever S6 reported: S6 often ends `failed` on its verification criterion after having moved to
+      # ~1 mrad (live seed 202); the rocking fit has its own acceptance test and does not move without a trusted fit
+      requires: [{stage: S3_centre, status: [ok, degraded]}]
+      params:
+        <<: *beam_rock_params
+        phase_library: [MgO, Au, Ag, ZnO, Fe2O3_hematite, FeO, graphite, hBN]    # same candidates as S6 (see the note there)
+        rings: [{n: 8, tilt_mrad: 10.0}, {n: 12, tilt_mrad: 20.0, phase_deg: 15.0}]
+  bayes_rock:
+    run_budget: {max_frames: 190}
+    S5_diff_setup: {stage: skip}
+    S6_orientation:
+      stage: bayes_rock
+      requires: [{stage: S3_centre, status: [ok, degraded]}]
+      params:
+        scattering_model: lobato
+        target_id_latch: true
+        enforce_target_latch: true
+        confirm_by_masked_scene: true
+        device: auto
+        spot: 9
+        c2_aperture_um: 50
+        disc_radius_nm: 15.0
+        disc_radius_ideal_nm: [12.0, 18.0]
+        disc_radius_range_nm: [8.0, 30.0]
+        disc_radius_min_nm: 6.5
+        disc_mag: 59000.0
+        place_mag: 150000.0
+        min_place_mag: 35000.0
+        pivot_ladder_mrad: [1.0, 6.0, 35.0]
+        pivot_tol_nm: 5.0
+        pivot_degraded_nm: 10.0
+        camera_length_m: 0.115
+        exposure_start_s: 0.05
+        pattern_peak_fraction: 0.55
+        stig_correct: true
+        stig_tol: 0.03
+        probe_ring: {n: 4, tilt_mrad: 8.0, phase_deg: 0.0}
+        coarse_rings:
+          - {n: 8, tilt_mrad: 14.0, phase_deg: 0.0}
+          - {n: 12, tilt_mrad: 30.0, phase_deg: 22.5}
+        keep_radius_mrad: 23.0
+        min_ray_scale: 0.3
+        eye:
+          snr_min: 6.0
+          cluster_mrad: 0.9
+          beam_exclusion_mrad: 5.5
+          recover_weak: true
+          weak_snr_min: 3.5
+          weak_min_frames: 2
+          weak_min_walk_pairs: 6
+        oed_max_rounds: 2
+        oed_max_probes: 4
+        oed_sigma_thresh_mrad: 1.0
+        fallback_min_explained: 0.65
+        fallback_min_walk_pairs: 6
+        max_coarse_moves: 2
+        already_on_zone_mrad: 2.0
+        max_move_mrad: 420.0
+        max_tilt_deg: 24.0
+        verify_ring_n: 10
+        verify_r_min_mrad: 12.0
+        verify_r_max_mrad: 22.0
+        verify_mrad: 2.0
+        friedel_u_max_mrad: 22.0
+        cross_check_max_mrad: 2.0
+        fine_min_mrad: 0.4
+        fine_max_mrad: 25.0
+    S6b_scorer_offset:
+      params:
+        post_align_offset_mrad: 0.0
+  # tilt_index: sparse STAGE-tilt diffraction survey on the screen camera + 3D indexing with the stage readback
+  #   (emloop/stages/tilt_index.py; eye, survey circle and indexing numbers: emloop/configs/tilt_index.yaml).
+  #   STATUS: opt-in (EMLOOP_ORIENTATION=tilt_index); first live runs on tuning seed 201 only (not yet in
+  #   reports/results_3_11.md).
+  #   Switches on the opt-in stages it needs (their environment variables still override): diff_origin `only`
+  #   (pattern origin + beam-tilt null, S4 skipped) and height `pairs` (the particle must stay inside a ~20 nm probe
+  #   during +-9 deg tilts). "external" = setting of the external solution (docs/plans/AUTOZONE_METHOD_SPEC.md), tuned
+  #   by its author on this twin; "own" = our choice.
+  tilt_index:
+    run_budget: {max_frames: 220}
+    opt_in: {diff_origin: only, height: pairs}
+    S5_diff_setup: {stage: skip}
+    S6_orientation:
+      stage: tilt_index
+      requires: [{stage: S3_centre, status: [ok, degraded]}]
+      params:
+        # probe (imaging, screen camera): set up from the configured radius law (probe_setup: law), each step checked
+        # on the screen camera; the scanned set-up of the beam-rocking route is the fallback.
+        spot: 5                              # index (external; 6.7x the current of spot 9)
+        c2_aperture_um: 50                   # um (external)
+        probe_radius_nm: 23.0                # nm illuminated radius (external)
+        probe_radius_small_nm: 17.0          # nm, for objects below small_object_below_nm (external)
+        small_object_below_nm: 20.0          # nm measured object size (external)
+        probe_radius_tol_nm: 5.0             # nm; outside: degraded (external)
+        disc_radius_range_nm: [10.0, 40.0]   # nm; outside: failed (own)
+        disc_radius_min_nm: 6.5              # nm hard floor (bayes_rock's)
+        disc_mag: 59000.0                    # x, disc search / stigmation (bayes_rock's)
+        place_mag: 150000.0                  # x, placement; lowered to the object class's centring magnification
+        min_place_mag: 35000.0               # x
+        pivot_calibrate: false               # the beam is never tilted on this route
+        stig_correct: true
+        # probe_setup: law = intensity from the instrument file's radius law (intensity -> beam_disc_radius, a
+        #   calibration of this column, labelled there), every step checked on the screen camera; scan = everything
+        #   measured on the spot (least-confusion scan, crossover fit; ~25 s more). law falls back to scan on failure.
+        probe_setup: law
+        law_search_mags: [9500.0, 4000.0, 2000.0]   # x; the condensed disc is first looked for here (wide field)
+        law_find_radius_nm: 260.0            # nm disc radius for the search and the stigmation (own)
+        law_stig_offset: 0.03                # intensity units from the crossover for the astigmatism measurement (own)
+        law_radius_tol_nm: 2.0               # nm; measured radius corrected towards the wanted one beyond this (own)
+        law_radius_iters: 2
+        recentre_before: false               # S3 has just centred the particle; true repeats its loop first (7 s; own)
+        recentre_after: true                 # and after the tilt to the pole (for S7 / S8)
+        # Pattern axis. The origin stage centres the pattern with the diffraction shift; on this vendor interface
+        # that is the image-shift deflector, ONE value for imaging and diffraction, and it displaces the field that
+        # is imaged (and diffracted) by a few hundred nm. Nothing is calibrated: the stage sets the diffraction shift
+        # in imaging, MEASURES the scene displacement by registering two frames, re-centres the particle there, and
+        # does the same back to the imaging image shift at the end (HRTEM at the imaging shift: with the diffraction
+        # shift kept, the field centre moved 25 nm between 150 kx and 660 kx, live seed 201).
+        axis_mag: 21500.0                    # x; field 2.7 um for the registration pair (own)
+        axis_defocus_nm: -20000.0            # nm contrast offset of the pair (S3's first rung)
+        axis_size_px: 512
+        axis_max_shift_frac: 0.34            # of the field: search range of the registration
+        axis_field_radius_frac: 0.47         # of the frame: registered disc (illumination rim)
+        axis_eye: {up: 20, psr_min: 7.0, ratio_min: 1.25}   # image-shift eye gates (as the height pairs)
+        # patterns (screen camera, screen in, no beam stop)
+        camera_length_m: 0.295               # m (external); 0.132 mrad/px at 512 px
+        pattern_size_px: 512
+        exposure_s: 2.0                      # s (external)
+        exposure_step_up_s: 6.0              # s (external: weak scatterers), taken by rule:
+        step_up_below_spots: 4               #   fewer spots than this in the whole first view set (own)
+        beam_check_exposure_s: 0.025         # s, transmitted-beam check frame (external)
+        beam_check_tol_px: 1.0               # px; beyond: the measured beam position is the origin (external)
+        # survey (circle and set sizes: tilt_index.yaml `survey`)
+        survey_radius_rad: null              # rad; null = tilt_index.yaml survey.radius_rad (0.1643, phase-free default)
+        max_views: 32                        # views per survey (own; the reference needed 8-12)
+        solve_from_views: 8                  # first solve at this many views (external: general path)
+        anchor_tol_mrad: 0.25                # mrad; a spot of the anchor view counts as seen again within this (external)
+        anchor_min_spots: 3                  # spots that must reappear (external)
+        empty_limit_no_anchor: 6             # empty views in a row before the survey stops / recovers (external)
+        empty_limit: 3                       # the same once a view with spots exists (external)
+        empty_limit_confirmed: 8             # after the anchor view confirmed the target is still lit (external)
+        pattern_axis: compensate             # compensate: probe placed at the imaging image shift, then diffraction shift
+                                             # + beam shift from the configured response (measured); transition: the view
+                                             # is moved to the diffraction shift in imaging and the particle re-centred (own)
+        drift_lead: false                    # second look at the particle after the probe set-up; the probe follows
+        drift_decay_s: 120.0                 # s (external, status unknown: own data 99-174 s, weakly constrained); null = constant
+        drift_max_nm_s: 0.8                  # cap of the measured velocity (own)
+        drift_min_nm_s: 0.05                 # below this no lead (own)
+        drift_max_lead_nm: 40.0              # cap of the total lead (own)
+        drift_min_baseline_s: 6.0            # shortest time between the two looks for a velocity (own)
+        track: true                          # probe follows the object on the peak of the diffraction signal (own)
+        track_step_nm: 15.0                  # probe step to either side, nm at the specimen
+        track_every_views: 5                 # one tracking (4 patterns) per this many views
+        track_min_spots: 2                   # only at a view with at least this many spots
+        track_gain: 0.5                      # fraction of the parabola peak estimate applied
+        track_max_nm: 12.0                   # largest probe move per tracking
+        max_recoveries: 1                    # re-centre + re-place the probe (own; external: 2)
+        final_repeat: 1                      # repeats of the last tilt command of a view when the readback is off
+        # budgets
+        stage_max_s: 200.0                   # s for the whole stage (own)
+        view_reserve_s: 25.0                 # s kept for the approach and the re-centring (own)
+        min_left_for_setup_s: 60.0           # s of run time needed to start (own)
+        # move rule
+        move_unverified: true                # budgets used up: move on an accepted, unambiguous position fit (own)
+        unverified_max_sigma_mrad: 3.0       # mrad; ... if its pole sigma is below this (own)
+        max_tilt_deg: 24.0                   # deg; a target beyond is not approached (bayes_rock's)
+        pre_deg: 0.3                         # deg; pre-position on the approach side (backlash)
+        approach_sign: [1, 1]
+        approach_tol_mrad: 0.2               # mrad; readback from the pole (external)
+        pole_check: true                     # one pattern on the pole (diagnostic)
+        pole_match_mrad: 0.15                # mrad; a spot is explained by the fitted lattice within this (own)
+        restore: true
+        phase_library: [MgO, Au, Ag, ZnO, Fe2O3_hematite, FeO, graphite, hBN]    # same candidates as S6 (see the note there)

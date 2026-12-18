@@ -1,0 +1,192 @@
+# Orientation route `tilt_index` (increment 2 of docs/plans/AUTOZONE_METHOD_SPEC.md): sparse stage-tilt diffraction
+# survey -> 3D indexing with the stage readback -> zone target. Read by emloop.solvers.tilt_index.load_params; the
+# blocks map onto IndexParams / SurveyParams (solvers) and the keyword arguments of emloop.eyes.spots_radial.observe.
+#
+# Status labels:
+#   spec      "from AutoZoneAxis method spec, not yet validated live" (numbers tuned by the external solution on this
+#             twin's noise and spot shape; checked here only offline on its recorded frames)
+#   own       our own choice, with the offline evidence named in the comment; not validated live either
+# Units are in the key names (mrad, rad, px, s, m). No stage for this route exists yet: nothing here is used by the
+# default pipeline.
+schema: emloop_tilt_index/v0
+status: "from AutoZoneAxis method spec; first live runs on tuning seed 201 only (8 specimens), not yet validated live on the tuning set"
+
+# How the patterns of the reference were taken (status: spec; the solver does not read this block).
+acquisition:
+  detector: flucam                # screen camera with the screen in: no beam stop, direct beam visible, unlogged
+  size_px: 512
+  camera_length_m: 0.295
+  # diffraction sampling of the screen camera: screen_width_mm / (camera_length_m * size_px) mrad per px.
+  # status: spec (twin constant) + checked offline: the fitted lattice scale on 8 recorded surveys is 1.00000 +- 2e-5
+  screen_width_mm: 20.0
+  spot: 5
+  c2_aperture_um: 50
+  probe_radius_nm: [17.0, 23.0]
+  exposure_s: 2.0                 # 6 s was used for the weakest scatterers (tubes); phase-free default 2 s with one step-up
+  exposure_step_up_s: 6.0
+  wavelength_nm: 1.9687e-3        # 300 kV; the stage should take it from the instrument's high tension
+
+# With priors on, the phase list of the priors file is ordered (host lattice first): pass phase_choice=listed_order.
+# With priors off (phase library, no order): support.
+phase_choice_with_priors: listed_order
+phase_choice_without_priors: support
+
+# Lattice tables: our phase objects (scattering_lobato.build_phase_lobato); extinctions follow from the structure
+# factors. status: own (the spec lists selection rules per phase name instead).
+phase_table: {v_min_volt: 0.05, n_max: 400}
+
+eye:                              # status: spec, except where marked
+  smooth_mrad: 0.49
+  window_mrad: 0.82
+  min_counts: 4.0
+  beam_exclusion_mrad: 3.75
+  edge_mrad: 1.6
+  q_range_mrad: [4.0, 24.0]
+  max_shift_px: 0.85
+  background_max_mrad: 26.0
+  background_angles: 384
+  background_step_px: 0.25
+  # TWIN DETECTOR CONVENTION (status: spec + checked offline): spot positions refer to an origin half a pixel from the
+  # calibrated direct-beam pixel on both pixel axes. Without it the Friedel pairs of all 76 recorded survey and first on-pole frames
+  # sum to (-1, +1) px instead of 0. Set 0 for a detector whose origin feature already is the lattice origin.
+  pixel_centre_offset_px: 0.5
+  max_spots: 400                  # own: safety cap
+  counts_per_e: 0.05              # twin detector constant (spec 3.2: 20 e per screen-camera count); only for the reported sigmas
+
+survey:                           # status: spec
+  n_positions: 88
+  # 0.1643 rad is the phase-free default. The reference used 0.106 rad for specimens it knew as MgO, Ag and the mixed
+  # powder (no derivation given); a per-specimen value belongs in the priors file, not here.
+  radius_rad: 0.1643
+  sizes: [4, 8, 12, 20, 32, 88]
+  centre_deg: [0.0, 0.0]
+  max_step_rad: 0.3                 # own: one move per view (live: readback exact, 2-3 s saved per far view); external: 0.03
+  readback_tol_mrad: 0.2
+  bragg_inner_mrad: 0.09
+  bragg_outer_mrad: 0.14
+  bragg_plane_tol_mrad: 0.5
+  bragg_max_views: 65
+  bragg_min_extra: 3
+
+index:                            # status: spec, except where marked `own`
+  g_min_mrad: 4.0
+  g_max_mrad: 23.65
+  # reflection merging (specimen frame)
+  merge_xy_mrad: 0.14
+  merge_z_mrad: 0.8
+  merge_min_rel_intensity: 0.23
+  merge_min_members: 2
+  rock_min_members: 4
+  rock_min_span_mrad: 0.015
+  rock_vertex_range: 0.8
+  # pair-seeded lattice match (absolute tolerances)
+  max_reflections: 80
+  d_tol_mrad: 0.035
+  n_seeds: 12
+  seed_max_abs_cos: 0.96
+  cos_tol: 0.005
+  score_cut_mrad: 0.10
+  score_width_mrad: 0.03
+  weight_exponent: 0.35
+  refine_radii_mrad: [0.09, 0.05, 0.035, 0.025]
+  candidates_kept: 3              # own: distinct orientations per phase carried into the position fit (spec: 1)
+  candidates_examined: 60         # own
+  same_orientation_mrad: 0.05     # own: two rotations are one orientation if they map the lattice onto itself
+  # position fit over all spots
+  assign_s_weight: 0.045
+  assign_cutoffs_mrad: [0.19, 0.13, 0.09]
+  fit_min_spots: 12
+  fit_min_views: 4
+  fit_loss_scale_mrad: 0.007
+  fit_max_nfev: 25
+  fit_max_cond: 35.0
+  evidence_min_rel_intensity: 0.25
+  # own: weighted position fit (spec: unweighted). Offline, 4-view MgO surveys: pole error 1.20 / 0.31 / 0.88 mrad
+  # unweighted against 0.10 / 0.23 / 0.28 mrad weighted; the 8- and 12-view surveys do not change.
+  fit_weighted: true
+  weights: counts                 # counts (spec) | sigma (eye uncertainty; offline not better) | none
+  sigma_floor_mrad: 0.001         # own, used with weights: sigma
+  # own: common scale of the lattice (camera length x cell) as a fit parameter. Offline: a 0.17 % wrong cell (Au
+  # table on an Ag crystal) moves the pole by 4.4 mrad with the scale fixed and by 0.08 mrad with the scale free.
+  fit_scale: true
+  max_scale_dev: 0.004            # own
+  # own: first guess of the scale from the lengths of all spots against the lattice shells, before the lattice
+  # match (its 0.035 mrad length tolerance does not survive a 0.15 % scale error); 1 is kept unless another scale
+  # scores more than 1 / scale_keep_ratio times better
+  scale_search_step: 0.0002
+  scale_search_width_mrad: 0.01
+  scale_keep_ratio: 0.9
+  rod_axis: beam                  # spec: detector (x, y) compared. specimen_z / ewald: own options, worse offline
+  # acceptance of the position fit
+  coplanar_span_mrad: 0.5
+  coplanar_fraction: 0.90
+  coplanar_flux_fraction: 0.95
+  supported_distinct: 6
+  supported_fraction: 0.65
+  supported_flux_fraction: 0.90
+  supported_assigned: 24
+  supported_residual_mrad: 0.008
+  min_matched: 3
+  min_matched_supported: 2
+  min_assigned_per_view: 2.0
+  max_residual_mrad: 0.024
+  max_pole_shift_mrad: 8.0
+  # own (spec: 24): live, a 14 nm cube 1.8 deg from [001] shows only coplanar reflections in the survey; the merged
+  # 3D vectors of such thin crystals fix the plane normal to ~25 mrad only (relrod length), the position fit then
+  # moved the pole by 26.6 mrad to a pole that the leave-views-out check confirmed to 0.02 mrad
+  max_pole_shift_supported_mrad: 60.0
+  max_pole_rad: 0.34
+  max_pole_supported_rad: 0.50
+  pole_supported_matched: 6
+  # geometric refinement (rotation + common detector offset) and leave-views-out check
+  geo_s_weight: 0.025
+  geo_cutoff_mrad: 0.05
+  geo_min_spots: 16
+  geo_min_views: 6
+  geo_weight_counts: 30000.0      # counts of a spot that gets full weight: tied to the 2 s exposure above
+  geo_weight_min: 0.005
+  geo_loss_scale_mrad: 0.003
+  geo_max_nfev: 30
+  geo_max_cond: 120.0
+  geo_max_rotation_mrad: 3.0
+  geo_max_offset_mrad: 0.025
+  geo_max_wrms_mrad: 0.014
+  leave_out_groups: 3
+  leave_out_reject_mrad: 0.85
+  # "projection verified"
+  verified_min_matched: 3
+  verified_min_assigned: 22
+  verified_max_wrms_mrad: 0.005
+  verified_max_leave_out_mrad: 0.32
+  # stricter rule while the survey has at most early_max_views views
+  early_max_views: 8
+  early_min_distinct: 8
+  early_min_span_mrad: 0.5
+  early_min_flux_fraction: 0.90
+  early_min_assigned: 32
+  early_max_wrms_mrad: 0.002
+  early_max_leave_out_mrad: 0.12
+  # zone target
+  max_index: 3
+  hex_uv_bound: 3
+  zone_reference: zero            # nearest zone to zero stage tilt (spec); `current`: nearest to the current tilt
+  # own: two orientations with comparable support and different poles -> not verified, more views
+  ambiguity_pole_mrad: 1.0
+  ambiguity_support_ratio: 0.8
+  # listed_order only: an earlier-listed phase with a valid position fit is the crystal to align when it holds at
+  # least this share of the best candidate's support. Own; live evidence FeOx_core_shell seed 201: hematite (listed
+  # first, the scored lattice) had 0.75 (8 views) and 0.56 (12 views) of the FeO support; with 0.8 FeO was aligned.
+  listed_order_support_ratio: 0.4
+  phase_choice: support           # see phase_choice_with_priors above
+  # phase-free plane intersection (only a last resort, never verified)
+  plane_min_nz: 0.24
+  plane_max_tilt_rad: 0.34
+  plane_tol: 0.007
+  plane_weight_exponent: 0.55
+  plane_tilt_scale_rad: 0.18
+  plane_min_vectors: 3
+  plane_min_views: 20
+  # survey bookkeeping
+  min_views: 4
+  max_views: 88
+  no_diffraction_views: 28

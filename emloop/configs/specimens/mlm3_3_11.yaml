@@ -1,0 +1,26 @@
+# Specimen priors for challenge 3.11 (twin knowledge; ADR 0009 rule 5). Read only through emloop.priors and only when
+# priors are on (EMLOOP_PRIORS=on). Every entry is twin-specific and labelled source_read.
+schema: emloop_specimen_priors/v0
+status: source_read
+provenance: "EDMORE multiscale gallery (recon section 2)"
+specimens:
+  Au_on_holey_carbon:  {phases: [Au], shape: sphere, size_nm: 8, density_per_um2: 60, orientation: random}
+  # support: the film the particles lie on, from the specimen's NAME (operator knowledge); switches the facet
+  # confirmation of the compact class (pipeline.yaml object_classes.compact.facet_supports)
+  MgO_cubes_on_lacey:  {phases: [MgO], shape: cube, size_nm: 25, density_per_um2: 6, orientation: facet001, support: lacey}
+  MgO_small_cubes:     {phases: [MgO], shape: cube, size_nm: 14, density_per_um2: 6, orientation: facet001}
+  FeOx_core_shell:     {phases: [Fe2O3_hematite, FeO], shape: core_shell, size_nm: 16, density_per_um2: 25, orientation: random}
+  # object_class / eye / survey / centre (emloop/stages/objects.py): prior knowledge of another kind than the entries
+  # above. `object_class` follows from the specimen's NAME (needles, nanotubes, nanoprisms: what an operator is told
+  # when the grid is loaded), status `operator_knowledge`; nothing here is read from the twin's source. The `eye`
+  # width ranges are apparent widths measured with the ridge eye on our own recorded survey frames (21.5 kx, 1024 px,
+  # -20 um: needles 30-70 nm including the Fresnel fringe, tubes unresolved), status `measured_on_recorded_frames`.
+  # A specimen without `object_class` is `compact`. With priors off none of this is read: the survey tries the
+  # classes of pipeline.yaml `object_classes.order`.
+  nanotubes_on_lacey:  {phases: [graphite], shape: tube, size_nm: 3, density_per_um2: 1.5, orientation: flat,
+                        object_class: elongated, eye: {width_range_nm: [0.0, 15.0]}}
+  needles_on_holey:    {phases: [ZnO], shape: needle, size_nm: 25, density_per_um2: 0.8, orientation: c_in_plane,
+                        object_class: elongated, eye: {width_range_nm: [8.0, 80.0]}}
+  Ag_nanoprisms:       {phases: [Ag, hBN], shape: prism, size_nm: 60, density_per_um2: 3, orientation: flat111,
+                        object_class: plate}
+  MgO_Au_ZnO_powder:   {phases: [MgO, Au, ZnO], shape: mixed, size_nm: 30, density_per_um2: 40, orientation: mixed}

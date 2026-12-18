@@ -1,0 +1,15 @@
+# Core runtime dependencies for Challenge 3.11 (emloop)
+numpy>=1.26
+scipy>=1.12
+pyyaml>=6.0
+opencv-python>=4.9
+pillow>=10.0
+
+# Offline test suite
+pytest>=8.0
+
+# Optional: GPU acceleration for the opt-in bayes_rock route
+# torch>=2.2
+
+# External (install from your upstream EDMORE v0.4.2 checkout):
+# pip install "$EDMORE"/vendor/talos-twin/wheels/*.whl

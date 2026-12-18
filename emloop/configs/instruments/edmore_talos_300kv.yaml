@@ -1,0 +1,213 @@
+# EDMORE TEM twin (profile titan_3217, Talos F200X AutoScript behaviour, 300 kV) as an emloop instrument.
+# status: known (vendor metadata / challenge documentation), calibrated (measured through the API in an experiment
+# before the run), measured_on_spot (only for values measured DURING a run: none are stored in this file), unknown, source_read (taken from twin source code or twin ground truth: allowed as a first
+# configuration, labelled for audit). Units: SI as the vendor API uses them unless stated.
+schema: emloop_instrument/v0
+id: edmore_talos_300kv
+adapter: autoscript_tem
+ht_kv: 300
+
+optics:
+  cs_mm: {value: 1.3, sigma: 0.1, status: source_read,
+          provenance: "twin.metrics Scherzer -60.7 nm at 300 kV implies Cs 1.3 mm (recon section 9); the run prefers image metadata spherical_aberration"}
+  scherzer_factor: {value: -1.2, status: known, provenance: "extended Scherzer defocus -1.2 sqrt(Cs lambda)"}
+
+controls:
+  # readback_exact: the read-back equals the written value (measured on 3 runs, trunk_ad2cb2e_smoke: max relative
+  # deviation <= 2e-16 over 9-72 writes per control); the adapter caches the written value instead of reading back.
+  stage_x:     {unit: m,   adapter_key: stage.x, range: [-1.0e-3, 1.0e-3], backlash: {reversal_nm: [7, 17]}}
+  stage_y:     {unit: m,   adapter_key: stage.y, range: [-1.0e-3, 1.0e-3], backlash: {reversal_nm: [7, 17]}}
+  stage_z:     {unit: m,   adapter_key: stage.z, range: [-3.75e-4, 3.75e-4]}
+  stage_alpha: {unit: rad, adapter_key: stage.a, range: [-1.2217, 1.2217], backlash: {reversal_deg: [0.02, 0.08], readback_includes: true}}
+  stage_beta:  {unit: rad, adapter_key: stage.b, range: [-0.5236, 0.5236], backlash: {reversal_deg: [0.02, 0.08], readback_includes: true}}
+  magnification: {unit: x, adapter_key: optics.magnification, dose_relevant: true}
+  defocus:     {readback_exact: true, unit: m,   adapter_key: optics.defocus, range: [-1.0e-4, 1.0e-4]}
+  beam_tilt:   {readback_exact: true, unit: rad, adapter_key: optics.beam_tilt}
+  beam_shift:  {readback_exact: true, unit: m,   adapter_key: optics.beam_shift}
+  image_shift: {readback_exact: true, unit: m,   adapter_key: optics.image_shift, dose_relevant: true}   # diffraction shift in diffraction mode
+  intensity:   {readback_exact: true, unit: "-", adapter_key: optics.intensity, range: [0.0, 1.0], dose_relevant: true}
+  # condenser stigmator (x, y), vendor units. Changing it changes the beam shape: the adapter adds it to the dose key
+  # from the first write on, so a logged-camera dose record made with another value is not reused.
+  condenser_stigmator: {readback_exact: true, unit: "-", adapter_key: optics.condenser_stigmator, dose_relevant: true}
+  # objective stigmator (x, y), vendor units (twin: 1 unit = 100 nm twofold astigmatism, axes calibrated per column);
+  # changes the image, not the beam, so not dose-relevant. Used only by the opt-in objective stigmation (ADR 0015).
+  objective_stigmator: {readback_exact: true, unit: "-", adapter_key: optics.objective_stigmator}
+  spot:        {readback_exact: true, unit: index, adapter_key: optics.spot, range: [1, 11], dose_relevant: true}
+  projector_mode: {readback_exact: true, unit: enum, adapter_key: optics.projector_mode, values: [imaging, diffraction], dose_relevant: true}
+  camera_length: {unit: m, adapter_key: optics.camera_length, dose_relevant: true}
+  beam_stop:   {readback_exact: true, unit: enum, adapter_key: optics.beam_stop, values: [retracted, inserted], dose_relevant: true}
+  screen:      {readback_exact: true, unit: enum, adapter_key: detectors.screen, values: [retracted, inserted]}
+  c2_aperture: {unit: um, adapter_key: aperture.C2, values: [50, 70, 150], dose_relevant: true}
+  objective_aperture: {unit: enum, adapter_key: aperture.Objective, values: [retracted, inserted]}
+  sa_aperture: {unit: enum, adapter_key: aperture.SA, values: [retracted, inserted], dose_relevant: true}
+  sa_aperture_um: {unit: um, adapter_key: aperture.SA.size, values: [200, 100, 40, 10], dose_relevant: true}
+  # position of the SA mechanism in m (vendor Point); readable and settable only while the aperture is inserted
+  # (the adapter reads None while retracted and refuses a move)
+  sa_position_m: {unit: m, adapter_key: aperture.SA.position, dose_relevant: true}
+
+detectors:
+  ceta:   {kind: camera, adapter_key: BM_CETA, logged: true, native_px: 4096, full_well_e: 2500, damage_rate_e_px_s: 1.0e5,
+           sizes: [512, 1024, 2048, 4096], exposure_range_s: [0.001, 10.0], status: known,
+           # frames summed per acquisition when a request does not set frame_combining: NOT readable through the
+           # vendor API (no getter; image metadata carries no frame count). The twin page defaults to 4 summed frames
+           # and judges the per-frame peak, which hid a 4x margin; a real camera or a "Low dose" page uses 1. The
+           # guard therefore assumes 1 (worst case) while this status is unknown (breaker finding 1d).
+           frames_per_acquisition: 1, frames_status: unknown,
+           provenance: "challenge README (full well 2500 e per native px and frame, damage 1e5 e/native px/s); twin.camlog limits agree (recon section 9)"}
+  # acceptance_radius_frac: usable radius / half frame (circular screen in a square pixel array); saturation_counts:
+  # 16-bit readout. Both are detector geometry / format, read from frames (status known).
+  flucam: {kind: screen_camera, adapter_key: FLUCAM, logged: false, sizes: [256, 512, 1024], exposure_range_s: [0.001, 10.0],
+           acceptance_radius_frac: 1.0, saturation_counts: 65535,
+           status: known, provenance: "challenge README: Flucam safe for any beam, only BM-Ceta frames are logged; NOT cheaper than a Ceta frame (recon section 6)"}
+  screen_current: {kind: screen_current, adapter_key: screen.measure_current, logged: false, status: known}
+
+safety:
+  rate_margin: 3.0              # predicted peak rate x margin must stay below the damage limit
+  well_margin: 2.0              # predicted peak e/frame x margin must stay below the full well
+  flucam_blur_margin: 3.5       # Flucam (phosphor blur, 8x8 native px per Flucam px at 512) under-reads the Ceta peak by up to ~3x (prior work, zone_axis/acquisition/nbd.py): measured, not re-verified tonight
+  flucam_ceta_ratio_worst: 20.0  # diffraction: logged-camera peak / raw screen estimate, worst case until calibrated on the spot (workstream C measured 6.97 on 3 specimens, 16.6 with the beam half under the stop)
+  # diffraction: a dose record covers only the specimen tilt / position it was made at; after a move the guard
+  # predicts from S5's Bragg peak bound for the optical state (request.peak_rate_bound) or asks for a new probe
+  diffraction_tilt_tol_rad: 1.75e-3   # ~0.1 deg
+  diffraction_xy_tol_m: 1.0e-8        # 10 nm
+  # per-vendor-call timeout in s (null = off). When set, each call runs on a helper thread and a hung call raises
+  # after this (+ the exposure for acquisitions; the final atomic frame takes 26-125 s, so use >= 200). Off by
+  # default: thread-safety of the vendor client on the real instrument is not verified. The run budget is enforced
+  # anyway by the supervisor's per-stage call deadline (pipeline run_budget.call_grace_s).
+  vendor_call_timeout_s: null
+  calibration_probe_margin: 100.0  # a logged calibration probe needs predicted rate (worst ratio) x this < damage limit
+  calibration_max_exposure_s: 0.01
+  diffraction_exact_state_only: true  # any deflector / spot / C2 / CL change in diffraction needs a fresh screen probe
+  probe_detector: flucam
+  probe_size_px: 512
+  probe_exposure_s: 0.05
+  flucam_field_equals_ceta: {value: true, status: source_read, provenance: "nbd.calibrate_cameras: Flucam and BM-Ceta share field and pixel grid"}
+  atomic_from_mag: 660000       # frames at >= this mag are computed with atoms: 26-125 s (recon section 6, measured)
+  max_final_frames: 1           # atomic-regime frames allowed per run, only with request.final
+  slow_size_px: 2048            # >= this size at >= slow_size_from_mag is refused (13-125 s, recon section 6)
+  slow_size_from_mag: 59000
+  dose_scaling: {imaging_magnification_exponent: -2, diffraction_camera_length_exponent: -2}   # see responses
+
+sampling_tables:
+  image:       {source: metadata.pixel_size, status: known}
+  # BM-Ceta imaging exposure by magnification (upper bound of each band, s). Exposure costs no wall time; 0.1 s at
+  # >= 59 kx is shot-noise limited (library sets B/C: 5-18 counts/px, image-shift eye invalid). Workstream B, measured.
+  imaging_exposure_s: {status: calibrated, provenance: "workstream B offline/live experiments before the run (not measured during a run)", bands: [[15000, 0.1], [40000, 0.3], [100000, 1.0], [200000, 2.0], [700000, 10.0]]}  # 320 kx: ~0.4 e/px/s; 10 s = Ceta exposure_range max; 4 s gave PSR<7 at t=5 mrad (smoke1); exposure costs no twin wall time
+  diffraction: {source: metadata.pixel_size (1/m) x wavelength, status: known}
+  # Screen camera in diffraction: the angular pixel size normally comes with each frame (metadata). This entry is the
+  # fallback when a frame carries none: mrad/px = screen_width_mm / (camera length [m] x frame size [px]).
+  # Measured: displacement of the transmitted beam under known beam-tilt steps (+-1.5 and +-3 mrad on both axes) at
+  # 5 camera lengths (0.235-0.73 m): 20.0004 +- 0.0005 mm and 20.0007 +- 0.0005 mm in two runs, measured / metadata
+  # pixel size 1.0000 (spread 1e-4). stages/diff_origin.py traces it next to the metadata value of every frame.
+  flucam_diffraction: {screen_width_mm: 20.0, sigma_mm: 0.001, status: calibrated,
+                       provenance: "measured through the API, emloop.calibrate (python -m bench311.calibrate), MgO_small_cubes seed 201 (run1_mgo_s201) and Au_on_holey_carbon seed 202 (run4_au_s202), 2026-12-17; reports/calibration_own_3_11.md"}
+  # planning only (before a frame exists): full field in nm ~ field_const_nm_x / mag; filled from live frames
+  image_field_const: {value: {SA: 5.90e+7, Mi_9500: 6.79e+7}, unit: "full field nm x nominal mag", status: calibrated,
+                      provenance: "metadata pixel size: 0.1749 nm x 512 at 660 kx, 0.3600 nm x 512 at 320 kx, 13.96 nm x 512 at 9.5 kx (smoke + E5)"}
+
+responses:
+  - {control: defocus, quantity: defocus, model: linear, params: {gain_nm_per_unit: 1.0e9}, status: known,
+     provenance: "objective defocus setting in m"}
+  - {control: stage_z, quantity: defocus, model: linear, params: {gain_nm_per_unit: 1.0e9}, status: source_read,
+     provenance: "recon section 9: +1 um z -> +1000.0 nm true defocus (read with twin truth)"}
+  - {control: magnification, quantity: peak_dose_rate, model: power, params: {exponent: -2}, status: known,
+     valid_for: {projector_mode: imaging, same: [spot, intensity, c2_aperture, lens_mode]},
+     provenance: "geometric: fixed illumination, native pixel area at the specimen scales as 1/M^2"}
+  - {control: camera_length, quantity: peak_dose_rate, model: power, params: {exponent: -2}, status: known,
+     valid_for: {projector_mode: diffraction, beam_stop: retracted, same: [spot, intensity, c2_aperture]},
+     provenance: "geometric: direct-beam disc area on the camera scales as CL^2; recon 9.7e4 (295 mm) -> 6.3e3 (1150 mm) agrees. NOT used by the guard: diffraction needs an exact-state probe (workstream C)"}
+  - {control: spot, quantity: screen_current, model: table, params: {"3": 4.4e-9, "6": 0.67e-9, "9": 0.10e-9},
+     status: calibrated, provenance: "recon section 0.5: screen measure_current through the API; independent of intensity"}
+  - {control: stage_xy, quantity: image_shift_detector, model: linear,
+     params: {K: "content displacement in the detector frame per unit stage move = -R(263.5 deg) @ diag(-1, 1)", rot_deg: 263.5, mirror_x: true,
+              gain_per_move: [0.84, 0.12]},
+     status: source_read, provenance: "FITTED TO TWIN GROUND TRUTH: particle-eye fit of truth positions to set A frames (206/486 matches within 1.5 px) and stage-tilt walk directions alpha 174 deg / beta -99 deg (E4 live)"}
+  - {control: stage_xy, quantity: image_shift, model: linear,
+     params: {gain_per_move: [0.84, 0.12], rot_deg: -96, det: -1, note: "scale is per-move noise, centre in closed loop"},
+     status: source_read, provenance: "twin calibration.py:222-239; recon x/y ratios 0.70-1.00"}
+  - {control: stage_tilt, quantity: image_shift, model: affine,
+     params: {form: "d = zE*(sin b + cx, sin a + cy)", cx: 0.05, cy: 0.035}, status: source_read,
+     provenance: "twin core.py:528-541 (TWIN_FACTS); coefficients to be fitted on the spot"}
+  # Workstream B (reports/ws_image_live_experiments.md). Image shift [nm] = D[um] * M @ tilt[mrad]; stages MEASURE
+  # A = D*M on the spot at the working magnification and use M only as the expected value (sign of D, sanity check).
+  - {control: beam_tilt, quantity: image_shift, model: linear,
+     params: {form: "shift = dfEff * M @ tilt (+ Cs tilt^3)",
+              M: [[-0.1083548, -0.9941123], [-0.9941123, 0.1083548]], M_mag: 21500,
+              rotation_vs_mag_deg: {21500: 0.0, 150000: 1.7, 320000: 7.6},
+              dead_band_mrad: 0.25, dead_band_note: "effective tilt short by ~0.25 mrad per side (320 kx T-sweep); extrapolate over 2 amplitudes, approach a setting from one side"},
+     status: calibrated, provenance: "offline experiment, not measured during the run: E4/E1/focus live, seeds 461-463, 4 specimens; M stable across column states"}
+  - {control: beam_tilt, quantity: beam_disc_centre, model: linear, params: {nm_per_mrad: [99, 85], range_nm_per_mrad: [74, 99]},
+     status: calibrated, provenance: "offline experiment, not measured during the run: E1 live: Flucam centroid 21.5 kx (Au, nanotubes seed 461) and 8.3 kx edge-circle fit (MgO 461)"}
+  # Condensed-probe radius law (imaging): radius [nm] = nm_per_unit * |intensity - crossover|, above the crossover.
+  # COLUMN CALIBRATION, valid for the stated spot and C2 aperture only. Measured: beam-shape eye on the screen camera
+  # at 59 kx after stigmation, 13 intensities on both sides of the crossover, fitted as
+  # radius = eye_offset_nm + nm_per_unit * |intensity - crossover| (rms 0.10-0.12 nm; the constant is the edge
+  # broadening of the disc eye, 1.8 px, and scales with the pixel: 3.6 nm at 59 kx). Three runs: crossover 0.478601 /
+  # 0.478600 / 0.478602 (+- 5e-6), 8752.4 / 8751.5 / 8752.3 nm per unit (+- 7). A fit without the constant (radii in
+  # quadrature) gives 8872 with rms 1.2 nm and is not used. Used by stages/tilt_index.py as the first setting; the
+  # stage measures the disc and corrects the intensity, and falls back to its own scan when the disc is not as expected.
+  - {control: intensity, quantity: beam_disc_radius, model: linear,
+     params: {crossover: 0.4786, nm_per_unit: 8752.0, sigma_crossover: 1.0e-5, sigma_nm_per_unit: 7.0,
+              eye_offset_px: 1.8, note: "eye_offset_px: constant the disc eye adds to the radius (not used by the stages)"},
+     valid_for: {spot: 5, c2_aperture: 50},
+     status: calibrated, provenance: "measured through the API, emloop.calibrate (python -m bench311.calibrate), MgO_small_cubes seed 201 (run1_mgo_s201, run2_mgo_s201_probe) and Au_on_holey_carbon seed 202 (run4_au_s202), 2026-12-17; reports/calibration_own_3_11.md"}
+  # beam-tilt control axes -> incident-beam direction in the diffraction-detector frame (x right, y up), mrad per mrad.
+  # Used by the beam-rocking route (solvers/rocking_fit); the stage logs the transmitted-beam response it measures on
+  # the spot next to it as a check.
+  - {control: beam_tilt, quantity: beam_direction, model: linear, params: {matrix: [[1.0, 0.0], [0.0, 1.0]]},
+     status: calibrated, provenance: "offline experiment, not measured during the run: E1 (reports/diff_experiments_3_11.md): the direct beam follows the deflector 1:1 on the Ceta (2.72, 3.19 mrad for 2.716, 3.223 set)"}
+  # Diffraction shift (the image-shift deflector in diffraction mode) -> offset of the pattern on the screen-camera
+  # plane, mm per nm, detector frame (x right, y up): 250 nm of shift moves the pattern 1 mm. Measured: displacement
+  # of the transmitted beam under +-400 and +-800 nm steps on both axes at camera lengths 0.235, 0.295 and 0.59 m:
+  # 0.0040000 mm per nm (250.00 nm per mm), no rotation (< 0.001 deg), the same displacement on the detector plane at
+  # all three camera lengths (so the angle per nm scales as 1 / camera length). Used by stages/diff_origin.py as the
+  # first guess: the stage re-estimates scale and rotation from the realised effect of its own correction step, or
+  # measures it with one probe step (pipeline: projector_response: measure).
+  - {control: image_shift, quantity: direct_beam_screen_position, model: linear,
+     params: {matrix_mm_per_nm: [[0.004, 0.0], [0.0, 0.004]]}, valid_for: {projector_mode: diffraction},
+     status: calibrated, provenance: "measured through the API, emloop.calibrate (python -m bench311.calibrate), MgO_small_cubes seed 201 (run1_mgo_s201) and Au_on_holey_carbon seed 202 (run4_au_s202), 2026-12-17; reports/calibration_own_3_11.md"}
+  # Image-shift deflector in DIFFRACTION (the diffraction shift) -> displacement of the illuminated point at the
+  # specimen: the beam shift (m) that keeps the probe on the same point when the deflector changes by d is
+  # gain * Rot(rot_deg) @ d. Measured in diffraction, as the route uses it: a 17 nm probe on a centred object, the
+  # beam shift of the maximum of the summed spot counts (cross scans) against diffraction shifts of +-150, 400 and
+  # 800 nm on both axes, fitted with the object's drift as a nuisance term: 0.2086 +- 0.0003, -36.19 +- 0.07 deg
+  # (9 peaks, residual 0.3 nm) and 0.2096 +- 0.0006, -36.24 +- 0.18 deg (17 peaks, residual 1.2 nm).
+  # NOT the same as the view displacement per image shift in IMAGING, which the same tool measures as
+  # 0.2087 * Rot(-120.5 deg) (probe centroid, two detectors, two runs): same gain, 84.3 deg apart. Only the
+  # diffraction-domain value keeps the probe on the object in the route. Used by stages/tilt_index.py
+  # (pattern_axis: compensate); without it the stage moves the view in imaging and re-centres (pattern_axis: transition).
+  - {control: image_shift, quantity: beam_position, model: linear,
+     params: {gain: 0.209, rot_deg: -36.2, sigma_gain: 0.001, sigma_rot_deg: 0.2},
+     status: calibrated, provenance: "measured through the API, emloop.calibrate (python -m bench311.calibrate), MgO_small_cubes seed 201 (run3_mgo_s201_diff) and seed 203 (run6_mgo_s203_diff), 2026-12-17; reports/calibration_own_3_11.md"}
+  - {control: sa_position_m, quantity: selected_area_centre, model: linear,
+     params: {matrix_nm_per_um: [[38.5, 0.19], [-4.4, 39.6]], note: "SA aperture centre at the specimen = A @ d(sa_position_m) in um; ~38.5-39.6 nm per um, small rotation"},
+     status: calibrated, provenance: "offline experiment, not measured during the run: workstream C experiment E6, MgO_small_cubes seed 201"}
+  - {control: sa_aperture_um, quantity: selected_area_radius, model: table, params: {"10": [205, 216]},
+     status: calibrated, provenance: "offline experiment, not measured during the run: workstream C experiment E6, MgO_small_cubes seed 201: 10 um -> 205-216 nm radius at the specimen"}
+  - {control: sa_aperture_um, quantity: selected_area_radius, model: table, params: {"40": null, "100": null, "200": null},
+     status: unknown, provenance: "not measured (expect ~proportional to diameter; verify before use)"}
+  - {control: magnification, quantity: defocus, model: table, params: {"320000->660000": 0.0, sigma_nm: 0.05},
+     status: source_read, provenance: "E5 (reports/e5_mag_switch.md): |d defocus| < 0.04 nm, 3 seeds, read with twin truth"}
+  - {control: magnification, quantity: image_shift, model: table, params: {"320000->660000": [0.0, 0.0], sigma_nm: 0.5},
+     status: source_read, provenance: "E5: view-centre shift < 0.5 nm on the switch, 3 seeds, read with twin truth"}
+
+# Twin behaviours that a real column would not show. Labelled source_read, OFF by default; stages read them through
+# StageContext.twin_artifact(name) and must work (perhaps less well) with them off.
+twin_artifacts:
+  lattice_offset_reads_beam_tilt: {value: false, status: source_read,
+     provenance: "physicist read twin engine.py:39-80,341,384: spot lattice - direct beam = g*lambda + tau; workstream C consults it"}
+  # Measured by the beam_rock route on the spot (live, MgO_small_cubes seed 201, illuminated disc radius 11 nm,
+  # screen camera, CL 0.115 m). Twin-specific facts, recorded here and not in code; the route re-measures both.
+  reflection_intensity_follows_beam_tilt: {value: true, status: measured_on_spot,
+     provenance: "one reflection at 13 mrad from the beam: 16777 +- 163 counts*s^-1 at beam tilt (+24.7, +24.7) mrad,
+       2279 at (13.4, 32.3), 62 +- 8 at the reversed tilt (-24.7, -24.7), 30-130 in 12 other frames: ratio 270 on
+       reversal. Valid for a disc of radius 11 nm (two-beam regime). The teammate's claim that a disc below ~6.5 nm
+       switches to a wave cache that ignores beam tilt is NOT verified: the smallest disc this illumination reaches
+       (spot 9, C2 50 um, stigmated) has radius 7-13 nm"}
+  reflections_walk_with_beam_tilt: {value: 1.0, unit: mrad_per_mrad, status: measured_on_spot,
+     provenance: "series walk gain 1.001 - 0.004i from 6 reflection pairs (reflections move by 2x the transmitted beam
+       on the screen per unit beam tilt); the transmitted beam itself moves 1.000 mrad per mrad. Not physical for a
+       stationary crystal; the eye measures it per series (gain 0 is always a candidate)"}
+  condenser_astigmatism_as_found: {value: true, status: measured_on_spot,
+     provenance: "beam as found is a line focus (semi-axes 8 x 199 nm at intensity 0.4675, perpendicular line at
+       0.4875); after the measured stigmator step the crossover fit gives w0 13 nm, 8980 nm per intensity unit"}
